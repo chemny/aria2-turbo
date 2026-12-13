@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>aria2-turbo · 下载监控</title>
+<style>
+  :root {
+    --bg:#0b0f17; --card:#121926; --card2:#0f1520; --border:#233044;
+    --text:#e6edf7; --muted:#8fa3bf; --blue:#38bdf8; --indigo:#818cf8;
+    --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --pink:#f472b6;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); padding:20px; }
+  .wrap { max-width:1180px; margin:0 auto; }
+  .topbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
+  .title-box h1 { margin:0; font-size:21px; font-weight:650; letter-spacing:-0.3px; }
+  .sub { color:var(--muted); font-size:12.5px; margin-top:4px; }
+  .controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .btn { background:var(--card); border:1px solid var(--border); color:var(--text); padding:7px 12px; border-radius:8px; font-size:12.5px; cursor:pointer; }
+  .btn:hover { border-color:#3b82f6; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px; font-size:12px; font-weight:600; background:#162032; border:1px solid var(--border); color:var(--muted); }
+  .pill.on { color:var(--green); border-color:rgba(34,197,94,.4); background:rgba(34,197,94,.08); }
+  .pill.run { color:#60a5fa; border-color:rgba(59,130,246,.4); background:rgba(59,130,246,.1); }
+  .dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
+  .grid4 { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:14px; margin-bottom:14px; }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:14px; margin-bottom:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px 18px; }
+  .label { color:var(--muted); font-size:12px; display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .val { font-size:28px; font-weight:700; letter-spacing:-0.6px; line-height:1.15; }
+  .val small { font-size:13.5px; font-weight:500; color:var(--muted); margin-left:4px; }
+  .meta-row { display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); margin-top:8px; flex-wrap:wrap; }
+  .bar-wrap { background:#0a0f18; border:1px solid #1e293b; height:10px; border-radius:999px; overflow:hidden; margin-top:10px; }
+  .bar-fill { height:100%; border-radius:999px; transition:width .4s ease; }
+  .sec-title { font-size:14px; font-weight:600; margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .legend { display:flex; gap:12px; font-size:12px; color:var(--muted); font-weight:400; }
+  .legend span { display:inline-flex; align-items:center; gap:5px; }
+  .swatch { width:10px; height:3px; border-radius:2px; display:inline-block; }
+  svg.chart { width:100%; height:115px; display:block; background:var(--card2); border-radius:10px; border:1px solid rgba(35,48,68,.7); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th { text-align:left; color:var(--muted); font-weight:500; padding:6px 4px; border-bottom:1px solid var(--border); }
+  td { padding:7px 4px; border-bottom:1px solid rgba(35,48,68,.45); }
+  tr:last-child td { border-bottom:none; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .right { text-align:right; }
+  .svc-bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .disk-item { margin-bottom:10px; }
+  .disk-item:last-child { margin-bottom:0; }
+  .panel { display:none; }
+  .panel.active { display:block; }
+  .file-item { padding:10px 0; border-top:1px solid rgba(35,48,68,.6); }
+  .file-item:first-child { border-top:none; padding-top:0; }
+  .file-top { display:flex; justify-content:space-between; gap:12px; font-size:13px; margin-bottom:6px; }
+  .fname { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#dbeafe; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .footer { margin-top:14px; font-size:12px; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+
+
+.segment-list{margin-top:6px;font-size:12px;line-height:1.8;white-space:normal;font-variant-numeric:tabular-nums}
+.segment-list summary{cursor:pointer;color:var(--accent,#4183ed)}
+.segment-list>div{max-height:240px;overflow:auto;padding:4px 0}
+</style>
+<!-- shared -->
+<style>
+:root {
+  --card:var(--surface); --card2:var(--bg); --blue:var(--accent);
+  --green:var(--ok); --indigo:#6366f1; --amber:#b45309; --pink:#db2777;
+}
+[data-theme="dark"] { --green:#4ade80; --amber:#fbbf24; --indigo:#a5b4fc; --pink:#f472b6; }
+body { padding:0; }
+
+.title-box h1 { font-size:26px; font-weight:750; color:var(--heading); }
+.topbar { margin-bottom:22px; }
+.card { min-width:0; overflow-x:auto; border-radius:16px; box-shadow:var(--shadow); padding:18px 20px; }
+.card .val, .sec-title, .fname { color:var(--heading); }
+.val, td { font-variant-numeric:tabular-nums; }
+.sec-title, .legend { flex-wrap:wrap; }
+.pill.run { background:var(--accent-soft); color:var(--accent); box-shadow:none; }
+.pill:not(.on):not(.run), .bar-wrap { background:var(--surface-2); }
+.bar-wrap, svg.chart, td, .file-item { border-color:var(--border); }
+.chart line { stroke:var(--border); }
+.btn { font-family:inherit; }
+.grid4 { grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); }
+.grid2 { grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr)); }
+@media (max-width:780px) {
+
+  .title-box h1 { font-size:21px; }
+  .controls { width:100%; }
+  .card { padding:15px; }
+  .btn, .pill { padding-inline:7px; }
+}
+
+.metrics-row,.process-row { display:grid; gap:20px; }
+.metrics-row { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:20px; }
+.process-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.metrics-row .sec-title { gap:5px; }
+.metrics-row .legend { flex-basis:100%; }
+.metrics-row svg.chart { height:96px; }
+.metrics-row polyline { vector-effect:non-scaling-stroke; }
+#disksBox { display:grid; gap:14px; }
+#disksBox .disk-item { margin:0; }
+.disk-label { display:flex; align-items:center; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+.disk-detail { font-size:12px; color:var(--muted); margin-top:3px; font-variant-numeric:tabular-nums; }
+.process-row td:first-child { overflow-wrap:anywhere; }
+.process-row .right { white-space:nowrap; }
+@media(max-width:900px) {
+  .metrics-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .metrics-row .card:last-child { grid-column:1/-1; }
+  #disksBox { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:780px) { .process-row { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:620px) {
+  .metrics-row,#disksBox { grid-template-columns:minmax(0,1fr); }
+  .metrics-row,.process-row { gap:14px; }
+}
+.watch { margin-bottom:20px; }
+.metrics-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
+#jobsRun,.watch .running { color:var(--accent); }
+.watch-cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px; }
+.watch h3 { color:var(--heading); font-size:14px; margin:17px 0 7px; }
+.watch h3 small { color:var(--muted); font-weight:400; margin-left:5px; }
+.watch-list { overflow:auto; max-height:250px; }
+.watch-list table { min-width:325px; }
+.watch-list td,.watch-list th { padding:6px 5px; line-height:1.6; }
+.watch-list th { position:sticky; top:0; background:var(--surface); }
+.watch-list :is(td,th):last-child { text-align:right; }
+.watch .empty { font-size:13px; color:var(--muted); padding:11px 14px; background:var(--bg); border-radius:9px; }
+.watch .job { font-size:13px; margin:8px 0; padding:12px 14px; background:var(--bg); border-radius:9px; overflow-wrap:anywhere; }
+.watch .job b { color:var(--heading); }
+.watch .ok { color:var(--green); }
+.watch .bad,#jobsFail.bad { color:var(--red); }
+.job progress { width:100%; height:9px; accent-color:var(--accent); }
+.io-values { display:grid; grid-template-columns:1fr 1fr; gap:5px; font-size:12px; color:var(--muted); }
+.io-values b { color:var(--heading); font-size:13px; font-weight:550; }
+
+.metrics-row .disk-detail { line-height:1.55; }
+.wrap .metrics-row .card { padding:16px; }
+.metrics-row .legend { gap:8px; }
+@media(max-width:1090px) { .metrics-row { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:900px) { .metrics-row .card:last-child { grid-column:auto; } #disksBox { grid-template-columns:1fr; } }
+@media(max-width:780px) {
+  .watch-cols { grid-template-columns:minmax(0,1fr); gap:0; }
+  .watch-list table { min-width:0; font-size:12px; }
+  .watch-list td,.watch-list th { padding:6px 3px; overflow-wrap:anywhere; }
+}
+@media(max-width:620px) { .metrics-row { grid-template-columns:minmax(0,1fr); } }
+ .host-title { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.topbar .svc-bar { gap:6px; margin-left:4px; }
+.topbar .pill { white-space:nowrap; padding:4px 9px; }
+.topbar .controls { margin-left:auto; }
+.topbar .svc-bar .pill:not(.on) { color:var(--muted); }
+ .rate-picker { position:relative; }
+#intervalSel { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:37px; min-width:110px; padding:7px 11px 7px 14px; font-size:13px; }
+#intervalSel[aria-expanded=true] { border-color:var(--accent); }
+#rateMenu { position:absolute; z-index:25; top:calc(100% + 6px); left:0; min-width:134px; padding:5px; max-height:50dvh; overflow:auto; background:var(--surface); border:1px solid var(--border); border-radius:11px; box-shadow:0 6px 22px #0f172a22; }
+#rateMenu button { width:100%; display:flex; align-items:center; justify-content:space-between; gap:14px; font-size:13px; color:var(--text); background:transparent; border:0; border-radius:7px; padding:9px 10px; white-space:nowrap; }
+#rateMenu button:hover,#rateMenu button:focus-visible { background:var(--surface-2); outline-offset:-2px; }
+#rateMenu button[aria-checked=true] { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+#rateMenu button[aria-checked=true]::after { content:""; width:5px; height:10px; border:solid currentColor; border-width:0 1.8px 1.8px 0; transform:translateY(-1px) rotate(45deg); margin-right:3px; }
+@media(pointer:coarse) { #rateMenu button { min-height:44px; } }
+@media(max-width:1160px) {
+  .topbar .controls { width:100%; }
+  .topbar .svc-bar { margin-left:auto; }
+}
+@media(max-width:780px) {
+  .wrap .host-title h1 { font-size:clamp(16px,4.7vw,22px); }
+  .host-title { gap:6px; }
+  .topbar .svc-bar { width:100%; justify-content:space-between; gap:3px; }
+  .topbar .pill { font-size:11px; padding:4px 6px; gap:4px; }
+
+}
+@media(max-width:360px) {
+  .topbar .svc-bar .pill { font-size:10px; padding-inline:4px; }
+  .wrap .topbar { padding:12px; }
+}
+
+#panelSys > .grid4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+#panelSys > .grid4 .card { padding:16px; }
+#panelSys > .grid4 .meta-row { gap:4px; }
+.metrics-row .io-values { display:flex; flex-wrap:wrap; justify-content:space-between; margin-bottom:12px; }
+.metrics-row .io-values b { font-size:12px; font-variant-numeric:tabular-nums; }
+.metrics-row .sec-title { margin-bottom:8px; }
+.metrics-row .sec-title:has(.legend) { margin-bottom:12px; }
+.metrics-row .legend { margin-top:3px; }
+.metrics-row .disk-label { font-size:12px; margin:0; }
+.metrics-row #disksBox { gap:8px; }
+.metrics-row .disk-detail { margin-top:2px; }
+.daily { color:var(--muted); font-weight:400; font-size:13px; }
+.daily b { color:var(--heading); margin-left:4px; }
+.watch h3 { display:flex; justify-content:space-between; align-items:center; margin:0 0 8px; }
+.watch-cols > div:first-child h3 { background:var(--bg); padding:10px 14px; border-radius:8px; font-size:13px; }
+.watch-cols > div:first-child h3 b { font-size:17px; }
+.watch .job { background:transparent; padding:3px 12px 10px; }
+@media(max-width:1090px) { #panelSys > .grid4 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:620px) { #panelSys > .grid4 { grid-template-columns:minmax(0,1fr); gap:14px; } }
+#panelDl .grid4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+#panelDl .label { flex-wrap:wrap; gap:4px; }
+#panelDl .label span { font-weight:400; font-size:12px; }
+#panelDl .mini { display:block; width:100%; height:24px; margin-top:5px; }
+#dlBar,.taskMeter i { background:var(--accent); }
+#panelDl .val { font-variant-numeric:tabular-nums; }
+#panelDl .dl-plots { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#panelDl .sub { font-weight:400; }
+.plot { height:152px; position:relative; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+.plot svg { position:absolute; inset:8px 0 26px 50px; width:calc(100% - 50px); height:calc(100% - 34px); overflow:visible; }
+.plot .axis { position:absolute; left:0; width:44px; text-align:right; line-height:16px; }
+.plot .times { display:flex; position:absolute; bottom:0; left:50px; right:0; justify-content:space-between; }
+.plot .no-data { display:grid; place-items:center; height:100%; background:var(--bg); border-radius:10px; font-size:13px; }
+.plot .tip { position:absolute; top:0; background:var(--surface); border:1px solid var(--border); padding:4px 8px; border-radius:6px; pointer-events:none; z-index:2; }
+.plot .cursor { position:absolute; top:8px; bottom:26px; border-left:1px dashed var(--muted); pointer-events:none; }
+.dl-box { margin-bottom:20px; }
+.dl-scroll { overflow:auto; }
+#dlTable { min-width:730px; }
+#dlTable .part-parent { background:color-mix(in srgb,var(--accent) 5%,var(--surface)); }
+.part-toggle { display:block; background:none; border:none; padding:4px 0 0; font:inherit; font-size:12px; color:var(--accent); cursor:pointer; }
+#dlTable .part-child td { font-size:12px; padding-block:7px; }
+#dlTable .part-child td.file { padding-left:24px; color:var(--muted); }
+#dlTable .part-child td.file::before { content:'↳'; display:inline; margin-right:8px; color:var(--muted); }
+@media(max-width:560px){#dlTable .part-child td{padding-block:2px}#dlTable .part-child td.file{padding-left:0}}
+#dlHistory { min-width:590px; }
+.dl-box :is(td,th) { padding:10px 8px; font-variant-numeric:tabular-nums; }
+.dl-box th { background:var(--bg); }
+.dl-box td:last-child,.dl-box th:last-child { text-align:right; }
+.dl-box .file { min-width:140px; max-width:340px; overflow-wrap:anywhere; }
+.dl-box summary { cursor:pointer; color:var(--accent); }
+.dl-box details div { margin:5px 0; color:var(--muted); }
+.dl-box .taskMeter { display:inline-block; width:clamp(50px,7vw,116px); height:6px; margin-right:8px; background:var(--surface-2); border-radius:5px; overflow:hidden; }
+.taskMeter i { display:block; height:100%; }
+.dl-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-weight:400; font-size:13px; }
+.dl-tools input { width:175px; min-width:0; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--heading); }
+.pages { justify-content:flex-end; margin-top:14px; }
+.pages .sub { margin-right:auto; }
+.dl-tools button:disabled { opacity:.45; cursor:default; }
+.dl-box .complete { color:var(--green); }
+.dl-box .active { color:var(--accent); }
+.dl-box .error,.dl-box .partial_error { color:var(--red); }
+.dl-box .waiting { color:var(--amber); }
+@media(max-width:1100px){ #panelDl .grid4 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:780px){ #panelDl .dl-plots { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:560px){
+ #panelDl .grid4 { gap:10px; }
+ #panelDl .grid4 .card { padding:12px; }
+ #panelDl .val { font-size:19px; }
+ #panelDl .label { display:block; }
+ #panelDl .label span { display:block; }
+ .dl-tools input { flex:1; width:125px; }
+ .dl-box table { display:block; min-width:0!important; }
+ .dl-box thead { display:none; }
+ .dl-box tbody { display:grid; gap:10px; }
+ .dl-box tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px; background:var(--bg); border-radius:10px; }
+ .dl-box td,.dl-box td:last-child { display:block; text-align:left; padding:3px; border:none; overflow-wrap:anywhere; }
+ .dl-box td:before { content:attr(data-label); display:block; color:var(--muted); font-size:11px; }
+ .dl-box td.file { grid-column:1/-1; grid-row:1; max-width:100%; font-weight:600; }
+ .dl-box td.file:before { display:none; }
+ .dl-box .taskMeter { display:block; width:100%; }
+ .pages { gap:5px; font-size:12px; }
+}
+
+.gpu-numbers {display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.gpu-chart-wrap {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px}
+.gpu-axis {display:flex;flex-direction:column;justify-content:space-between;color:var(--muted);font-size:10px;padding:2px 0}
+#gpuSample {min-height:19px;font-variant-numeric:tabular-nums}
+#gpuCursor {vector-effect:non-scaling-stroke}
+.pill.warn,.metric-alert {color:var(--amber)}
+
+#panelDl .dl-plots.queue-only {grid-template-columns:minmax(0,1fr)}
+.queue-scroll {max-height:178px;overflow:auto}
+#queueTable {table-layout:fixed}
+#queueTable :is(th,td) {padding:5px 7px}
+#queueTable th {position:sticky;top:0;background:var(--surface);z-index:1}
+#queueTable :is(th,td):first-child {width:42px}
+#queueTable :is(th,td):last-child {width:62px;text-align:right}
+#queueTable .file {overflow-wrap:anywhere}
+#queueTable summary {cursor:pointer;color:var(--accent)}
+#queueTable .waiting {color:var(--amber)}
+#queueSummary {text-align:right}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="title-box">
+      <div class="host-title"><h1>下载监控</h1>
+        <span class="pill" id="liveBadge" role="status"><span class="dot"></span>连接中</span>
+      </div>
+      <div class="sub" id="hostSub">连接中...</div>
+    </div>
+    <div class="controls">
+      <div class="rate-picker">
+        <button type="button" class="btn" id="intervalSel" aria-haspopup="menu" aria-expanded="false" aria-controls="rateMenu" title="刷新设置">
+          <span id="rateLabel">2 秒刷新</span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
+        </button>
+        <div id="rateMenu" role="menu" aria-label="刷新设置" hidden>
+          <button type="button" role="menuitemradio" tabindex="-1" value="0">暂停刷新</button>
+          <button type="button" role="menuitemradio" tabindex="-1" value="1000">1 秒刷新</button>
+          <button type="button" role="menuitemradio" tabindex="-1" value="2000">2 秒刷新</button>
+          <button type="button" role="menuitemradio" tabindex="-1" value="5000">5 秒刷新</button>
+          <button type="button" role="menuitemradio" tabindex="-1" value="10000">10 秒刷新</button>
+        </div>
+      </div>
+        <span id="dlState" class="pill" title="aria2 RPC · 6800">aria2</span>
+    </div>
+  </div>
+
+  <div class="panel active" id="panelDl">
+    <div class="grid4">
+      <div class="card"><div class="label">下载速度<span id="dlPeak"></span></div><div class="val" id="dlSpeed">—</div>
+      <svg viewBox="0 0 600 115" preserveAspectRatio="none" class="mini" aria-hidden="true"><polyline id="dlMini" stroke="var(--accent)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="card"><div class="label"><span>整体下载进度</span><span id="dlBytes"></span></div><div class="val" id="dlPct">—</div><div class="bar-wrap"><div id="dlBar" class="bar-fill"></div></div><div class="sub" id="dlProgressNote" hidden></div></div>
+      <div class="card"><div class="label">本批次预计剩余</div><div class="val" id="dlEta">—</div><div class="sub" id="dlLeft"></div></div>
+      <div class="card"><div class="label">任务队列</div><div class="val" id="dlCount">—</div><div class="sub" id="dlCounts"></div></div>
+    </div>
+    <div class="grid2 dl-plots" id="dlPlots" hidden>
+      <div class="card" id="dlSpeedPanel"><div class="sec-title">下载速度<span class="sub" id="speedRange"></span></div><div class="plot" id="speedGraph"></div></div>
+      <div class="card dl-queue"><div class="sec-title">排队列表<span class="sub" id="queueSummary"></span></div>
+        <div class="queue-scroll"><table id="queueTable" aria-label="排队列表"><thead><tr><th>顺序</th><th>文件名</th><th>状态</th></tr></thead><tbody id="queueRows"></tbody></table></div>
+        <div class="sub" id="queueEmpty" hidden></div>
+      </div>
+    </div>
+    <div class="card dl-box">
+      <div class="sec-title">正在下载<span class="sub" id="dlSummary"></span></div>
+      <div class="dl-scroll"><table aria-label="正在下载" id="dlTable"><thead><tr><th>文件名</th><th>大小</th><th>下载进度</th><th>速度</th><th>剩余时间</th><th id="dlConnHead">连接数</th><th>状态</th></tr></thead><tbody id="dlTasks"></tbody></table></div>
+      <div class="sub" id="dlEmpty">正在读取队列…</div>
+    </div>
+    <div class="card dl-box">
+      <div class="sec-title">下载历史<div class="dl-tools"><input id="dlSearch" type="search" placeholder="搜索文件名" aria-label="搜索文件名"><select class="btn" id="dlFilter" aria-label="筛选下载状态"><option value="">全部状态</option><option value="complete">已完成</option><option value="error">有失败文件</option><option value="removed">已取消</option></select></div></div>
+      <div id="dlVerify" hidden></div><div class="dl-scroll"><table aria-label="下载历史" id="dlHistory"><thead><tr><th>结束时间</th><th>文件或项目</th><th>大小</th><th>耗时</th><th>状态</th></tr></thead><tbody id="downloadHistoryBody"></tbody></table></div>
+      <div class="sub" id="historyEmpty"></div>
+      <div class="dl-tools pages"><span class="sub" id="dlTotal"></span><button class="btn" id="dlPrev">上一页</button><span id="dlPage"></span><button class="btn" id="dlNext">下一页</button></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let paused = false;
+let refreshGeneration = 0;
+function fmtSpd(bps) {
+  if (bps >= 1048576) return (bps / 1048576).toFixed(2) + ' MB/s';
+  if (bps >= 1024) return (bps / 1024).toFixed(0) + ' KB/s';
+  return bps + ' B/s';
+}
+function fmtEta(s) {
+  if (s === null || s === undefined) return '--';
+  if (s < 60) return s + 's';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+}
+function setPoly(id, arr, maxVal) {
+  if (!arr.length) return;
+  const pts = arr.map((v, i) => {
+    const x = arr.length === 1 ? 600 : (i / (arr.length - 1)) * 600;
+    const y = 110 - (Math.min(maxVal, Math.max(0, v)) / maxVal) * 102;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  document.getElementById(id).setAttribute('points', pts);
+}
+function setSvc(id, on, label) {
+  const el = document.getElementById(id);
+  el.className = on ? 'pill on' : 'pill';
+  el.innerHTML = `<span class="dot"></span>${label} ${on ? '在线' : '离线'}`;
+}
+
+function watchText(id, value) { document.getElementById(id).textContent = value; }
+const dl=id=>document.getElementById(id);
+const dlSizes=n=>!Number.isFinite(n)?'—':n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(2)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B';
+const dlTime=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
+const dlDuration=s=>s==null?'—':s<1?'< 1 秒':fmtEta(Math.round(s));
+const dlStates={checking:'校验中',verified:'已完成 · 校验通过',mismatch:'待处理 · 校验不符',pending:'待处理',recovering:'自动续传中',active:'下载中',waiting:'排队中',paused:'已暂停',complete:'已完成',removed:'已取消',error:'失败',partial_error:'部分文件失败'};
+let historyRows=[],historyPage=1,unavailable=false;
+function drawPlot(box,points) {
+  const fmt=v=>v==null?'—':v.toFixed(2)+' MB/s';
+  const max=Math.max(.01,...points.map(p=>p[1]||0))*1.1;
+  const start=points[0][0],end=points.at(-1)[0],span=end-start||1;
+  const x=t=>(t-start)/span*600;
+  let path='',pen=false;
+  for(const [t,v] of points){
+    if(v==null){pen=false;continue}
+    const pos=x(t).toFixed(2)+' '+(118-v/max*118).toFixed(2);
+    path+=(pen?'L':'M')+pos+(pen?'':'l0.01 0');pen=true;
+  }
+  const color='var(--accent)';
+  const labels=[1,.5,0].map(f=>'<span class="axis" style="top:'+((1-f)*118)+'px">'+Number((max*f).toFixed(2))+'</span>').join('');
+  const times=(points.length===1?[start]:[start,(start+end)/2,end]).map(t=>'<span>'+dlTime(t)+'</span>').join('');
+  box.innerHTML=labels+'<svg viewBox="0 0 600 118" preserveAspectRatio="none"><path d="M0 0H600 M0 59H600 M0 118H600" stroke="var(--border)" stroke-dasharray="5 4"/><path d="'+path+'" fill="none" stroke="'+color+'" stroke-linecap="round" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="times">'+times+'</div><div class="cursor" hidden></div><div class="tip" hidden></div>';
+  const tip=box.querySelector('.tip'),cursor=box.querySelector('.cursor');
+  function show(mouseX){
+    const width=box.clientWidth-50,target=start+span*(mouseX-50)/width;
+    const p=points.reduce((a,b)=>Math.abs(a[0]-target)<Math.abs(b[0]-target)?a:b);
+    tip.hidden=cursor.hidden=false;
+    cursor.style.left=(50+x(p[0])*width/600)+'px';
+    tip.textContent=dlTime(p[0])+' · '+fmt(p[1]);
+    tip.style.left=Math.max(0,Math.min(mouseX+8,box.clientWidth-tip.offsetWidth))+'px';
+  }
+  box.onpointermove=ev=>{box.atX=ev.clientX-box.getBoundingClientRect().left;show(box.atX)};
+  box.onpointerleave=()=>{box.atX=null;tip.hidden=cursor.hidden=true};
+  if(box.atX!=null)show(box.atX);
+}
+function dlFile(item) {
+  const td=document.createElement('td');td.className='file';
+  if(!item.path){td.textContent=item.name;return td}
+  const details=document.createElement('details'),label=document.createElement('summary'),path=document.createElement('div'),button=document.createElement('button');
+  label.textContent=item.name;path.textContent=item.path;button.textContent='复制路径';button.className='btn';
+  button.onclick=async()=>{try{await copyText(item.path);button.textContent='已复制'}catch{button.textContent='请手动复制'}setTimeout(()=>button.textContent='复制路径',1600)};
+  details.append(label,path,button);td.append(details);return td;
+}
+function dlRow(body,item,cells) {
+  const tr=body.insertRow(),heads=body.closest('table').tHead.rows[0].cells;
+  cells.forEach((v,i)=>{
+    if(v===null){tr.append(dlFile(item));return}
+    const td=tr.insertCell();td.dataset.label=heads[i].textContent;td.textContent=v;
+    if(i===cells.length-1)td.className=item.status;
+  });
+  return tr;
+}
+function paintHistory(){
+  const filter=dl('dlFilter').value,term=dl('dlSearch').value.trim().toLowerCase();
+  const rows=historyRows.filter(j=>{
+    const failures=j.failed_files||[];
+    const statusMatches=!filter||j.status===filter||(filter==='error'&&failures.length);
+    return statusMatches&&(j.name.toLowerCase().includes(term)||failures.some(file=>file.name.toLowerCase().includes(term)));
+  });
+  const pages=Math.max(1,Math.ceil(rows.length/10));historyPage=Math.min(pages,Math.max(historyPage,1));
+  const body=dl('downloadHistoryBody');body.replaceChildren();
+  for(const j of rows.slice((historyPage-1)*10,historyPage*10)){
+    const live=['active','waiting','paused','recovering'].includes(j.status);
+    const date=live?'—':new Date(j.ended*1000).toLocaleString('zh-CN',{hour12:false})+(j.source==='file'?' · 文件时间':'');
+    const failures=j.failed_files||[];
+    const row=dlRow(body,j,[date,null,live?'—':dlSizes(j.bytes),live?'—':dlDuration(j.seconds),dlStates[j.status]||'—']);
+    if(failures.length){
+      const details=document.createElement('details'),summary=document.createElement('summary');
+      const retrying=failures.filter(file=>file.recovery&&!file.recovery.pending).length;
+      const pending=failures.length-retrying;
+      summary.textContent=[retrying?retrying+' 个文件续传中':'',pending?pending+' 个文件待处理':''].filter(Boolean).join(' · ');
+      details.append(summary);
+      for(const file of failures){
+        const item=document.createElement('div');
+        const retry=file.recovery;
+        item.textContent=[file.name,file.reason,retry?.attempts?'自动续传 '+retry.attempts+'/3 次':'',retry?.reason].filter(Boolean).join(' · ');
+        details.append(item);
+      }
+      row.cells[4].append(details);
+    }
+  }
+  dl('dlHistory').hidden=!rows.length;
+  watchText('historyEmpty',unavailable?'历史暂不可用':rows.length?'':historyRows.length?'没有符合条件的记录':'暂无下载历史');
+  watchText('dlTotal','共 '+rows.length+' 条');watchText('dlPage',historyPage+' / '+pages);
+  dl('dlPrev').disabled=historyPage===1;dl('dlNext').disabled=historyPage===pages;
+}
+dl('dlPrev').onclick=()=>{historyPage--;paintHistory()};
+dl('dlNext').onclick=()=>{historyPage++;paintHistory()};
+dl('dlSearch').oninput=dl('dlFilter').onchange=()=>{historyPage=1;paintHistory()};
+const visibleParts=j=>(j.parts||[]).filter(p=>['running','waiting','retry'].includes(p.status));
+function partDetails(cell,j){
+  if(!j.parts)return;
+  let box=cell.querySelector('details.segment-list');
+  if(!box){
+    box=document.createElement('details');box.className='segment-list';
+    box.append(document.createElement('summary'),document.createElement('div'));cell.append(box);
+  }
+  const done=j.parts.filter(p=>p.status==='done').length;
+  const active=j.parts.filter(p=>p.status==='running').length;
+  box.firstChild.textContent='分段 '+done+'/'+j.parts.length+' · 并行 '+active;
+  const labels={waiting:'排队',done:'完成',retry:'等待续传',pending:'待处理'};
+  const rows=visibleParts(j).map(p=>{
+    const r=document.createElement('div');
+    r.textContent=String(p.index).padStart(2,'0')+'　'+(100*p.completed/p.total).toFixed(1)+'%　'+
+      (p.status==='running'?fmtSpd(p.speed)+' · '+p.connections+' 连接':labels[p.status]||p.status);
+    if(p.error)r.title=p.error;
+    return r;
+  });
+  box.lastChild.replaceChildren(...rows);
+}
+const foldedParts=new Set();
+let currentTasks=[];
+function taskRows(tasks){
+  currentTasks=tasks;
+  const rows=[];
+  for(const file of tasks){
+    rows.push(file);
+    if(!file.parts||foldedParts.has(file.gid))continue;
+    for(const p of visibleParts(file)){
+      const status=({running:'active',done:'complete',pending:'error',retry:'waiting'})[p.status]||'waiting';
+      rows.push({gid:file.gid+'#'+p.index,name:'分段 '+String(p.index).padStart(2,'0'),part:p,
+        total:p.total,completed:p.completed,pct:p.total?Math.min(100,100*p.completed/p.total).toFixed(2):null,
+        connections:p.connections,speed_bps:p.speed,status});
+    }
+  }
+  const body=dl('dlTasks');
+  const existing=new Map([...body.rows].map(r=>[r.dataset.key,r]));
+  rows.forEach((j,i)=>{
+    const accelerating=['trial','boost'].includes(j.boost?.phase);
+    const status=j.recovery?.pending?'待处理':j.recovery?.phase==='delay'?j.recovery.reason:accelerating?(j.boost.phase==='trial'?'分段测速':'分段加速'):j.recovery?.attempts?'下载中 · 已续传 '+j.recovery.attempts+'/3 次':dlStates[j.status]||'下载中';
+    const left=j.speed_bps>0&&j.total?Math.max(0,(j.total-j.completed)/j.speed_bps):null;
+    const values=[null,dlSizes(j.total||null),j.pct==null?'—':j.pct+'%',j.status==='active'?fmtSpd(j.speed_bps):'—',dlDuration(left),j.status==='active'?(j.boost?.connections!=null?j.boost.effective+'/'+j.boost.connections:j.connections):'—',status];
+    let tr=existing.get(j.gid);
+    if(tr && tr.fileKey!==j.path+'|'+j.name){tr.remove();tr=null}
+    if(!tr){
+      tr=dlRow(body,j,values);tr.dataset.key=j.gid;tr.fileKey=j.path+'|'+j.name;
+    }
+    existing.delete(j.gid);
+    if(body.rows[i]!==tr)body.insertBefore(tr,body.rows[i]||null);
+    values.forEach((v,k)=>{if(k)tr.cells[k].textContent=v});
+    tr.cells[5].title=j.boost?.connections!=null?'近期有传输的连接 / 当前连接':'当前连接';
+    tr.cells[6].className=j.status;
+    if(j.parts){
+      tr.cells[6].textContent=j.stage==='checking'?'合并校验':j.parts.some(p=>p.status==='retry')?'等待续传':'分段下载';
+      const cell=tr.cells[0];
+      let toggle=cell.querySelector('.part-toggle');
+      if(!toggle){
+        toggle=document.createElement('button');toggle.className='part-toggle';toggle.type='button';
+        toggle.onclick=()=>{
+          if(foldedParts.has(j.gid))foldedParts.delete(j.gid);else foldedParts.add(j.gid);
+          taskRows(currentTasks);
+        };
+        cell.append(toggle);
+      }
+      const closed=foldedParts.has(j.gid);
+      toggle.setAttribute('aria-expanded',String(!closed));
+      const remaining=visibleParts(j).length;
+      const blocked=j.parts.filter(p=>p.status==='pending');
+      toggle.hidden=!remaining;
+      toggle.textContent=(closed?'展开':'收起')+'分段 · 剩余 '+remaining+'/'+j.parts.length;
+      if(blocked.length)toggle.textContent+=' · '+blocked.length+' 段待处理';
+      toggle.title=blocked.map(p=>'分段 '+p.index+' '+(p.error||'待处理')).join('、');
+      tr.className='part-parent';
+      if(j.parts.some(p=>p.status==='running'))tr.cells[6].textContent='分段下载';
+    }else if(j.part){
+      tr.className='part-child';
+      const p=j.part;
+      const status={done:'已完成',running:'下载中',waiting:'排队中',retry:'等待续传',pending:'待处理'};
+      tr.cells[6].textContent=(status[p.status]||p.status)+(p.tries?' · 续传 '+p.tries+'/3':'');
+      tr.cells[6].title=p.error||'';
+      if(p.status==='done')tr.cells[4].textContent='—';
+      if(p.status==='retry'&&p.due)tr.cells[4].textContent=Math.max(0,Math.ceil(p.due-Date.now()/1000))+' 秒后重试';
+      tr.cells[0].title='已下载 '+dlSizes(p.completed)+' / '+dlSizes(p.total);
+    }
+    if(j.pct!=null){
+      const meter=document.createElement('span');meter.className='taskMeter';
+      const fill=document.createElement('i');fill.style.width=Math.min(100,j.pct)+'%';meter.append(fill);tr.cells[2].prepend(meter);
+    }
+    tr.cells[2].title='已下载 '+dlSizes(j.completed);
+  });
+  existing.forEach(tr=>tr.remove());
+}
+let lastHistory='',lastQueue='';
+const TASK_DISPLAY_LIMIT=20;
+function queueRows(waiting,paused,online){
+  const items=[...waiting,...paused];
+  const shown=items.slice(0,TASK_DISPLAY_LIMIT);
+  const summary=online&&items.length
+    ? ['排队 '+waiting.length+' 项',paused.length?'暂停 '+paused.length+' 项':'',
+        shown.length<items.length?'显示前 '+shown.length+' 项':''].filter(Boolean).join(' · ')
+    : '';
+  watchText('queueSummary',summary);
+  dl('queueTable').hidden=!shown.length;
+  dl('queueEmpty').hidden=!!shown.length;
+  watchText('queueEmpty',online?'暂无排队任务':'队列暂不可用');
+  const signature=JSON.stringify(shown.map(j=>[j.gid,j.name,j.path,j.status,j.recovery,j.stage]));
+  if(signature===lastQueue)return;
+  lastQueue=signature;
+  const body=dl('queueRows');
+  body.replaceChildren();
+  shown.forEach((job,index)=>{
+    const recovery=job.recovery;
+    const status=recovery?.pending?'待处理':recovery?.phase==='delay'?recovery.reason:dlStates[job.status]||'排队中';
+    const row=dlRow(body,job,[job.status==='paused'?'—':String(index+1),null,status]);
+    if(job.parts){
+      if(job.stage==='pending'){row.cells[2].textContent='待处理';row.cells[2].title=job.error||job.parts.filter(p=>p.status==='pending').map(p=>'分段 '+p.index+' '+p.error).join('、')}
+      if(visibleParts(job).length)partDetails(row.cells[1],job);
+    }
+    if(recovery?.reason)row.cells[2].title=recovery.reason;
+    if(recovery?.pending)row.cells[2].className='metric-alert';
+  });
+}
+let lastSample=null;
+function latestSampleLabel(){
+  const sample=lastSample;
+  return sample?' · 最后更新于 '+sample:'';
+}
+function monitorBadge(state,label){
+  const badge=dl('liveBadge');
+  badge.className='pill'+(state?' '+state:'');
+  badge.replaceChildren();
+  const dot=document.createElement('span');
+  dot.className='dot';
+  badge.append(dot,label);
+}
+function renderDownloads(d) {
+  const a=d.aria2||{},online=a.online;
+  const annotate=item=>({...item,boost:d.boost?.gid===item.gid?d.boost:null,recovery:d.recovery?.[item.gid]});
+  const active=(a.active||[]).map(annotate),queued=(a.waiting||[]).map(annotate);
+  const wait=queued.filter(j=>j.status!=='paused'),pausedJobs=queued.filter(j=>j.status==='paused');
+  const tasks=[...active,...wait,...pausedJobs],busy=tasks.length>0;
+  const speeds=d.speed_curve||[];
+  const peak=Math.max(0,...speeds.map(p=>p[1]));
+  setSvc('dlState',online,'aria2');
+  watchText('hostSub','更新于 '+(d.time||'—'));
+  watchText('dlPeak',speeds.length?'峰值 '+peak.toFixed(2)+' MB/s':'');
+  watchText('dlSpeed',online?fmtSpd(a.speed_bps):'—');
+  if(speeds.length)setPoly('dlMini',speeds.map(p=>p[1]),Math.max(peak,.01));
+  else dl('dlMini').removeAttribute('points');
+  const remainingUnknown=d.progress_scope?.unknown||0;
+  const totalKnown=busy&&d.total_bytes>0&&d.pct!=null&&!remainingUnknown;
+  watchText('dlBytes',totalKnown?'已下载 '+dlSizes(d.downloaded_bytes):'');
+  watchText('dlPct',totalKnown?d.pct+'%':busy?dlSizes(d.downloaded_bytes):'—');
+  dl('dlBar').style.width=(totalKnown?d.pct:0)+'%';
+  dl('dlBar').parentElement.hidden=!totalKnown;
+  dl('dlProgressNote').hidden=!busy;
+  watchText('dlProgressNote',totalKnown?'总大小 '+dlSizes(d.total_bytes):
+    busy?'已下载 · '+(remainingUnknown?remainingUnknown+' 项大小待确认':'总大小待确认'):'');
+  const eta=totalKnown?d.eta_sec:null;
+  let etaNote='';
+  if(busy){
+    if(eta!=null){
+      const remaining=Math.max(0,d.total_bytes-d.downloaded_bytes);
+      etaNote='剩余 '+dlSizes(remaining)+' · 含排队文件';
+    }else if(pausedJobs.length)etaNote='有暂停任务，恢复后可估算整批';
+    else if(!totalKnown)etaNote='等待确认整批大小';
+    else if(!active.length)etaNote='等待开始下载';
+    else etaNote='等待有效下载速度';
+  }
+  watchText('dlEta',dlDuration(eta));
+  watchText('dlLeft',etaNote);
+  watchText('dlCount',online?tasks.length+' 项':'—');
+  watchText('dlCounts',online?'下载中 '+active.length+' · 排队 '+wait.length+' · 暂停 '+pausedJobs.length:'');
+  watchText('speedRange',(busy?'近 3 分钟':'上批末段')+' · MB/s');
+  const hasSpeed=speeds.length>0;
+  dl('dlPlots').hidden=!(hasSpeed||queued.length);
+  dl('dlPlots').classList.toggle('queue-only',!hasSpeed);
+  dl('dlSpeedPanel').hidden=!hasSpeed;
+  if(hasSpeed)drawPlot(dl('speedGraph'),speeds);
+  queueRows(wait,pausedJobs,online);
+  const visibleTasks=active.slice(0,TASK_DISPLAY_LIMIT);
+  watchText('dlSummary',!active.length?'':active.length>visibleTasks.length
+    ? '显示前 '+visibleTasks.length+' 项 · 共 '+active.length+' 项'
+    : '共 '+active.length+' 项');
+  dl('dlTable').hidden=!active.length;
+  watchText('dlEmpty',!online?'aria2 未连接，暂时无法读取队列':active.length?'':'暂无正在下载的任务');
+  watchText('dlConnHead',visibleTasks.some(j=>j.boost?.connections!=null)?'有效 / 连接数':'连接数');
+  const nParts=visibleTasks.reduce((n,j)=>n+visibleParts(j).length,0);
+  if(nParts)dl('dlSummary').textContent+=' · '+nParts+' 个分段';
+  taskRows(visibleTasks);
+  const verification={checking:'正在校验 SHA-256',verified:'SHA-256 校验通过',mismatch:'校验不符，请检查文件'}[d.boost?.phase];
+  watchText('dlVerify',verification&&!tasks.some(t=>t.name===d.boost?.name&&t.gid!==d.boost?.gid)?d.boost.name+' · '+verification:'');
+  dl('dlVerify').hidden=!dl('dlVerify').textContent;
+  dl('dlVerify').className=d.boost?.phase==='mismatch'?'metric-alert':'sub';
+  const recent=(d.download_history||[]).map(row=>{
+    const failed_files=(row.failed_files||[]).map(file=>({...file,recovery:d.recovery?.[file.gid]}));
+    const recoveryInProgress=failed_files.some(file=>file.recovery&&!file.recovery.pending);
+    const status=recoveryInProgress&&['error','partial_error'].includes(row.status)? 'recovering' : row.status==='error'&&failed_files.some(file=>file.recovery?.pending)?'pending':row.status;
+    return {...row,failed_files,status};
+  });
+  const h=JSON.stringify([recent,d.history_unavailable]);
+  if(h!==lastHistory){lastHistory=h;historyRows=recent;unavailable=d.history_unavailable;paintHistory()}
+}
+
+let pollRequest=null;
+async function poll() {
+  if (paused||pollRequest) return;
+  const controller=new AbortController();
+  pollRequest=controller;
+  const timeout=setTimeout(()=>controller.abort(),8000);
+  const generation = refreshGeneration;
+  try {
+    const response = await fetch('/api/status', {cache:'no-store',signal:controller.signal});
+    if (!response.ok) throw new Error('Monitor unavailable');
+    const data = await response.json();
+    if (generation !== refreshGeneration) return;
+    renderDownloads(data);
+    if(data.time)lastSample=data.time;
+    const age=Date.now()/1000-data.sampled_at;
+    const fresh=Number.isFinite(age)&&age>=-15&&age<=15;
+    if(!fresh){
+      monitorBadge('warn','数据未更新');
+      watchText('hostSub',lastSample?'数据未更新'+latestSampleLabel():'等待首次采集');
+    }else if(!data.aria2?.online){
+      monitorBadge('warn','下载状态不可用');
+    }else monitorBadge('on','实时连接');
+  } catch (e) {
+    if (generation !== refreshGeneration) return;
+    monitorBadge('','连接中断');
+    watchText('hostSub','正在重试'+latestSampleLabel());
+  }finally{
+    clearTimeout(timeout);
+    if(pollRequest===controller)pollRequest=null;
+  }
+}
+
+const rateButton = document.getElementById('intervalSel');
+const rateMenu = document.getElementById('rateMenu');
+const rateItems = Array.from(rateMenu.children);
+function closeRates(returnFocus = false) {
+  rateMenu.hidden = true;
+  rateButton.setAttribute('aria-expanded','false');
+  if (returnFocus) rateButton.focus({preventScroll:true});
+}
+function openRates() {
+  rateMenu.hidden = false;
+  rateButton.setAttribute('aria-expanded','true');
+  rateMenu.querySelector('[aria-checked="true"]').focus({preventScroll:true});
+}
+rateButton.onclick = () => rateMenu.hidden ? openRates() : closeRates();
+rateButton.onkeydown = event => {
+  if (['ArrowDown','ArrowUp'].includes(event.key)) {event.preventDefault();openRates()}
+};
+rateItems.forEach(item => item.onclick = () => {
+  closeRates(true);
+  if (Number(item.value) !== refreshMs) changeInterval(item.value);
+});
+rateMenu.onkeydown = event => {
+  const i = rateItems.indexOf(document.activeElement), n = rateItems.length;
+  const positions = {ArrowDown:(i+1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1};
+  if (Object.hasOwn(positions,event.key)) {
+    event.preventDefault();
+    rateItems[positions[event.key]].focus();
+  }
+};
+document.addEventListener('keydown', event => {
+  if (!rateMenu.hidden && event.key === 'Escape') {event.preventDefault();closeRates(true)}
+});
+for (const type of ['pointerdown','focusin']) document.addEventListener(type,event => {
+  if (!rateMenu.hidden && !rateButton.parentElement.contains(event.target)) closeRates();
+});
+let refreshMs = 2000;
+let timerId;
+function changeInterval(ms) {
+  refreshGeneration++;
+  pollRequest?.abort();pollRequest=null;
+  clearInterval(timerId);
+  refreshMs = Number(ms);
+  for (const item of rateItems) {
+    const checked = Number(item.value) === refreshMs;
+    item.setAttribute('aria-checked', String(checked));
+    if (checked) {
+      watchText('rateLabel', item.textContent);
+      rateButton.setAttribute('aria-label','刷新设置，'+item.textContent);
+    }
+  }
+  paused = refreshMs === 0;
+  watchText('hostSub',paused ? '已暂停自动刷新'+latestSampleLabel() : '连接中…');
+  monitorBadge('',paused?'已暂停':'连接中');
+  if (!paused) {
+    timerId = setInterval(poll, refreshMs);
+    poll();
+  }
+}
+changeInterval(2000);
+</script>
+</body>
+</html>
